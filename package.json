@@ -56,7 +56,8 @@
     "pyproject.toml",
     "README.md",
     "PROTOCOL_GUIDELINES.md",
-    "LICENSE"
+    "LICENSE",
+    "NOTICE"
   ],
   "devDependencies": {
     "@bufbuild/buf": "1.70.0",
