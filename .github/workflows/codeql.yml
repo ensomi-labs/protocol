@@ -57,7 +57,7 @@ jobs:
         run: |
           swift build --scratch-path "$RUNNER_TEMP/swift-build" \
             --disable-sandbox --target EnsomiProtocol --disable-index-store \
-            -v -Xswiftc -v > "$RUNNER_TEMP/swift-build.log" 2>&1 || {
+            -v -Xswiftc -v -Xswiftc -save-temps > "$RUNNER_TEMP/swift-build.log" 2>&1 || {
               cat "$RUNNER_TEMP/swift-build.log"
               exit 1
             }
@@ -132,7 +132,9 @@ jobs:
                           return args[i + 2][: -len("/clang")]
               return os.path.join(os.path.dirname(os.path.dirname(compiler_path)), "lib", "swift")
 
-          cmds = []
+          dep_emit_cmds = []
+          all_dep_cmds = []
+          repo_cmds = []
           with open(log_path, encoding="utf-8", errors="replace") as f:
               for line in f:
                   line_s = line.strip()
@@ -162,12 +164,30 @@ jobs:
                   )
                   if not has_res:
                       args.extend(["-resource-dir", resource_dir])
-                  cmds.append([extractor] + args)
+                  cmd = [extractor] + args
+                  if "/checkouts/" in line_s:
+                      all_dep_cmds.append(cmd)
+                      if "-emit-module" in args and "-c" not in args:
+                          dep_emit_cmds.append(cmd)
+                  else:
+                      repo_cmds.append(cmd)
 
-          print(f"Extracting {len(cmds)} Swift frontend compilation(s) directly via CodeQL extractor...")
-          if not cmds:
+          if not repo_cmds:
               sys.exit("ERROR: No EnsomiProtocol swift-frontend compilations found in swift-build.log")
-          for cmd in cmds:
+
+          if dep_emit_cmds:
+              print(f"Emitting {len(dep_emit_cmds)} dependency module(s) + extracting {len(repo_cmds)} repo compilation(s)...")
+              try:
+                  for cmd in dep_emit_cmds:
+                      subprocess.run(cmd, check=True)
+                  for cmd in repo_cmds:
+                      subprocess.run(cmd, check=True)
+                  sys.exit(0)
+              except subprocess.CalledProcessError:
+                  print("Standalone dependency module emit fallback: running full dependency commands...")
+
+          print(f"Extracting {len(all_dep_cmds)} dependency + {len(repo_cmds)} repo compilation(s)...")
+          for cmd in all_dep_cmds + repo_cmds:
               subprocess.run(cmd, check=True)
           PY
 
