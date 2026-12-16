@@ -43,18 +43,35 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
+      - name: Detect macOS and Xcode toolchain version
+        if: matrix.language == 'swift'
+        id: xcode-env
+        run: echo "key=$(sw_vers -buildVersion)-$(xcodebuild -version | tr '\n ' '_')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache CodeQL macOS tracer copy-root
+        if: matrix.language == 'swift'
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/codeql-copy-root
+          key: ${{ runner.os }}-${{ runner.arch }}-codeql-copy-root-v1-${{ steps.xcode-env.outputs.key }}
+
       - name: Cache SwiftPM dependencies
         if: matrix.language == 'swift'
         uses: actions/cache@v5
         with:
-          path: ~/Library/Caches/org.swift.swiftpm
-          key: ${{ runner.os }}-${{ runner.arch }}-codeql-swiftpm-v1-${{ hashFiles('Package.swift', 'Package.resolved') }}
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ~/.cache/codeql-swift-build
+          key: ${{ runner.os }}-${{ runner.arch }}-codeql-swiftpm-v2-${{ steps.xcode-env.outputs.key }}-${{ hashFiles('Package.swift', 'Package.resolved') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-codeql-swiftpm-v1-
+            ${{ runner.os }}-${{ runner.arch }}-codeql-swiftpm-v2-${{ steps.xcode-env.outputs.key }}-
 
-      - name: Resolve Swift dependencies
+      - name: Prebuild Swift dependencies
         if: matrix.language == 'swift'
-        run: swift package --scratch-path "$RUNNER_TEMP/swift-build" --disable-sandbox resolve
+        run: |
+          mkdir -p "$HOME/.cache/codeql-copy-root"
+          swift build --scratch-path "$HOME/.cache/codeql-swift-build" --disable-sandbox --target EnsomiProtocol --disable-index-store
+          find "$HOME/.cache/codeql-swift-build" -name '*EnsomiProtocol*' -exec rm -rf {} + 2>/dev/null || true
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
@@ -64,7 +81,13 @@ jobs:
 
       - name: Build Swift package
         if: matrix.language == 'swift'
-        run: swift build --scratch-path "$RUNNER_TEMP/swift-build" --disable-sandbox --target EnsomiProtocol --disable-index-store
+        env:
+          SEMMLE_COPY_EXECUTABLES_ROOT: /Users/runner/.cache/codeql-copy-root
+        run: |
+          swift build --scratch-path "$HOME/.cache/codeql-swift-build" --disable-sandbox --target EnsomiProtocol --disable-index-store | tee "$RUNNER_TEMP/swift-build.log"
+          if ! grep -q "Compiling EnsomiProtocol" "$RUNNER_TEMP/swift-build.log"; then
+            swift build --scratch-path "$RUNNER_TEMP/swift-build" --disable-sandbox --target EnsomiProtocol --disable-index-store
+          fi
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4
