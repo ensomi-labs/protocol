@@ -77,6 +77,7 @@ jobs:
           CODEQL_RUNNER: ""
         run: |
           /usr/bin/python3 - "$RUNNER_TEMP/swift-build.log" << 'PY'
+          from concurrent.futures import ThreadPoolExecutor
           import os, shlex, subprocess, sys
 
           log_path = sys.argv[1]
@@ -175,20 +176,30 @@ jobs:
           if not repo_cmds:
               sys.exit("ERROR: No EnsomiProtocol swift-frontend compilations found in swift-build.log")
 
+          def run_batch(batch):
+              emit_cmds = [c for c in batch if "-emit-module" in c and "-c" not in c]
+              compile_cmds = [c for c in batch if not ("-emit-module" in c and "-c" not in c)]
+              for cmd in emit_cmds:
+                  subprocess.run(cmd, check=True)
+              if compile_cmds:
+                  workers = min(len(compile_cmds), os.cpu_count() or 3)
+                  with ThreadPoolExecutor(max_workers=workers) as pool:
+                      for fut in [pool.submit(subprocess.run, cmd, check=True) for cmd in compile_cmds]:
+                          fut.result()
+
           if dep_emit_cmds:
               print(f"Emitting {len(dep_emit_cmds)} dependency module(s) + extracting {len(repo_cmds)} repo compilation(s)...")
               try:
                   for cmd in dep_emit_cmds:
                       subprocess.run(cmd, check=True)
-                  for cmd in repo_cmds:
-                      subprocess.run(cmd, check=True)
+                  run_batch(repo_cmds)
                   sys.exit(0)
               except subprocess.CalledProcessError:
                   print("Standalone dependency module emit fallback: running full dependency commands...")
 
           print(f"Extracting {len(all_dep_cmds)} dependency + {len(repo_cmds)} repo compilation(s)...")
-          for cmd in all_dep_cmds + repo_cmds:
-              subprocess.run(cmd, check=True)
+          run_batch(all_dep_cmds)
+          run_batch(repo_cmds)
           PY
 
           test -n "$(/usr/bin/find "$CODEQL_EXTRACTOR_SWIFT_TRAP_DIR" -type f -print -quit)"
