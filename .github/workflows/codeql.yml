@@ -43,41 +43,24 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Detect macOS and Xcode toolchain version
-        if: matrix.language == 'swift'
-        id: xcode-env
-        run: echo "key=$(sw_vers -buildVersion)-$(xcodebuild -version | tr '\n ' '_')" >> "$GITHUB_OUTPUT"
-
       - name: Cache SwiftPM dependencies
         if: matrix.language == 'swift'
         uses: actions/cache@v5
         with:
-          path: |
-            ~/Library/Caches/org.swift.swiftpm
-            ~/.cache/codeql-swift-build
-          key: ${{ runner.os }}-${{ runner.arch }}-codeql-swiftpm-v3-${{ steps.xcode-env.outputs.key }}-${{ hashFiles('Package.swift', 'Package.resolved') }}
+          path: ~/Library/Caches/org.swift.swiftpm
+          key: ${{ runner.os }}-${{ runner.arch }}-codeql-swiftpm-v1-${{ hashFiles('Package.swift', 'Package.resolved') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-codeql-swiftpm-v3-${{ steps.xcode-env.outputs.key }}-
+            ${{ runner.os }}-${{ runner.arch }}-codeql-swiftpm-v1-
 
       - name: Build Swift package
         if: matrix.language == 'swift'
         run: |
-          find "$HOME/.cache/codeql-swift-build" -name '*EnsomiProtocol*' -exec rm -rf {} + 2>/dev/null || true
-          swift build --scratch-path "$HOME/.cache/codeql-swift-build" \
+          swift build --scratch-path "$RUNNER_TEMP/swift-build" \
             --disable-sandbox --target EnsomiProtocol --disable-index-store \
             -v -Xswiftc -v > "$RUNNER_TEMP/swift-build.log" 2>&1 || {
               cat "$RUNNER_TEMP/swift-build.log"
               exit 1
             }
-          if ! grep -q "EnsomiProtocol" "$RUNNER_TEMP/swift-build.log"; then
-            rm -rf "$HOME/.cache/codeql-swift-build"
-            swift build --scratch-path "$HOME/.cache/codeql-swift-build" \
-              --disable-sandbox --target EnsomiProtocol --disable-index-store \
-              -v -Xswiftc -v > "$RUNNER_TEMP/swift-build.log" 2>&1 || {
-                cat "$RUNNER_TEMP/swift-build.log"
-                exit 1
-              }
-          fi
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
@@ -153,7 +136,7 @@ jobs:
           with open(log_path, encoding="utf-8", errors="replace") as f:
               for line in f:
                   line_s = line.strip()
-                  if "swift-frontend" not in line_s or "-frontend" not in line_s or "/checkouts/" in line_s:
+                  if "swift-frontend" not in line_s or "-frontend" not in line_s:
                       continue
                   try:
                       argv = shlex.split(line_s, comments=False)
@@ -188,7 +171,7 @@ jobs:
               subprocess.run(cmd, check=True)
           PY
 
-          /usr/bin/find "$CODEQL_EXTRACTOR_SWIFT_TRAP_DIR" -type f | /usr/bin/grep -q .
+          test -n "$(/usr/bin/find "$CODEQL_EXTRACTOR_SWIFT_TRAP_DIR" -type f -print -quit)"
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4
